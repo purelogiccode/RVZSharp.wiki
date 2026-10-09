@@ -60,7 +60,7 @@ The reader accepts the file when `ImplementedVersion (0x01000000) >= version_com
 | 0xC8 | 8 | group_entries_offset | file offset of the group table |
 | 0xD0 | 4 | group_entries_size | **compressed** size of the group table |
 | 0xD4 | 1 | compr_data_len | length of `compr_data` |
-| 0xD5 | 7 | compr_data | codec properties (see [Compression](compression-packing.md)) |
+| 0xD5 | 7 | compr_data | codec properties (see [Compression](compression-packing)) |
 
 The raw and group tables are compressed with the disc's own compression method (decompressed
 size = `num_raw_data_entries × 24` and `num_groups × 12` respectively); their SHA-1s are
@@ -156,7 +156,7 @@ count × { u16 hash_offset, 20 bytes SHA-1 }
 - Partition data: regions of **64 sectors = 2 MiB**; a chunk maps to one region for 2 MiB
   chunks, or to a sub-region slice for smaller chunks.
 - A Wii sector is 0x8000 bytes: 0x400 bytes of hash area + 0x7C00 bytes of data. See
-  [Wii partitions](wii-partitions.md).
+  [Wii partitions](wii-partitions).
 
 ## Reading order (writer's output)
 

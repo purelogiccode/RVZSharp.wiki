@@ -3,14 +3,16 @@
 ```
 ┌────────────────────────────────────────────────────────────────────┐
 │                          CLI (RVZSharp.Cli)                        │
-│            info │ decode │ convert  —  Blob.Open autodetection     │
+│            header │ verify │ convert │ extract  —  Blob.Open     │
 └───────────────┬────────────────────────────────────────────────────┘
                 │ IBlobReader
 ┌───────────────▼────────────────────────────────────────────────────┐
 │                         Library (RVZSharp)                         │
 │                                                                     │
 │  Blobs ── RvzReader ── Chunks/Compression/Packing/Wii  (read path)  │
-│  Blobs ── RvzWriter ── Packing/Compression/Wii          (write path)│
+│  Blobs ── RvzWriter/WiaWriter ── WiaRvzWriter core     (write path) │
+│  Blobs ── GczWriter / CisoWriter / WbfsWriter / TgcWriter (writers) │
+│  Blobs ── DiscHasher / DiscVerifier ── Wii hash trees   (verify)    │
 └────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -19,11 +21,14 @@
 | Module | Files | Responsibility |
 |---|---|---|
 | `Blobs/` | `Blob`, `BlobType`, `IBlobReader`, `PlainBlob`, `GczBlob`, `CisoBlob`, `WbfsBlob`, `TgcBlob`, `NfsBlob` | Format detection and per-format random-access decoding to ISO bytes |
-| `Models/` | `WiaFileHead`, `WiaDisc`, `WiaPartEntry`, `WiaRawDataEntry`, `GroupEntry`, `WiaRvzFormat`, `CompressionType` | Container structs (RVZ/WIA) |
-| `Chunks/` | `ChunkDecoder`, `HashExceptionEntry`, `TableParser` | Group decompression, exception-list parsing, table loading |
+| `Models/` | `DiscInfo`, `DiscFileInfo`, `WiaFileHead`, `WiaDisc`, `WiaPartEntry`, `WiaRawDataEntry`, `GroupEntry`, `HashExceptionEntry`, `DiscHashes`, `WiaRvzFormat`, `CompressionType` | Data models, container structs (RVZ/WIA), option records and enums |
+| `Chunks/` | `ChunkDecoder`, `TableParser` | Group decompression, exception-list parsing, table loading |
 | `Compression/` | `CompressionCodecFactory`, `CompressionEncoderFactory`, `ICompressionDecoder`, `ICompressionEncoder`, codecs, `Lzma/` (vendored 7-Zip decoder) | Read-side decompression and write-side compression |
 | `Packing/` | `RvzPackingDecoder`, `RvzPackingEncoder`, `LaggedFibonacciGenerator`, `LaggedFibonacciPrng` | RVZ junk packing: segment streams and PRNG seed recovery |
-| `Wii/` | `PartitionRegionBuilder`, `WiiHashCalculator`, `WiiVolume`, `WiiPartitionExtractor` | Wii partition encryption, hash tree, exceptions |
+| `Wii/` | `PartitionRegionBuilder`, `WiiHashCalculator`, `WiiVolume`, `WiiPartitionExtractor`, `PartitionReader` | Wii partition encryption, hash tree, exceptions, ticket title-key decryption, decrypted partition views |
+| `Files/` | `DiscFileSystem` | GameCube/Wii FST parsing, case-insensitive lookup, file data streaming |
+| `Verification/` | `DiscVerifier` | Dolphin VolumeVerifier equivalent: partition headers, TMD/H3 tables and the h0/h1/h2/h3 hash tree walk |
+| `IO/` | `LruCache`, `MultiPartStream`, `BlobCopy`, `Crc32`, `SectionStream`, `ParallelExecution` | Decoded-unit caching, split-file streams, copy/hash helpers and exception-preserving parallel loops |
 
 ## Read path
 
@@ -54,7 +59,7 @@ Key points:
 - Raw areas are chunked by `chunk_size`; partition areas by 2 MiB regions (64 sectors).
 - Groups carry `rvz_packed_size`: `0` means "no packing headers", anything else means the
   group data starts with a segment stream (see
-  [Compression & packing](format/compression-packing.md)).
+  [Compression & packing](format/compression-packing)).
 - The reader keeps small caches (last raw chunk, last partition region) — cache keys include
   the segment index so split partitions cannot collide.
 - Exception offsets are stored **chunk-relative**; the reader adds the chunk's offset
@@ -63,7 +68,7 @@ Key points:
 ## Write path
 
 ```
-IBlobReader (any format)                    Stream (RVZ out)
+IBlobReader (any format)                    Stream (RVZ/WIA out)
         │                                        ▲
         ▼                                        │
 WiiVolume detection ──► data areas in disc order │
@@ -73,18 +78,21 @@ WiiVolume detection ──► data areas in disc order │
         │              │                         │
         │              ▼                         │
         │        RvzPackingEncoder (junk scan,   │
-        │        GetSeed, segment stream)        │
+        │        GetSeed, segment stream; RVZ)   │
         │              │                         │
         ├─ partition area ─► WiiPartitionExtractor
         │   (decrypt region, diff hash tree ──► exceptions,
-        │    split into chunks for chunk_size < 2 MiB)
+        │    split/merge into chunks; one exception list
+        │    per 2 MiB region a chunk covers)
         │              │
         │              ▼
-        │        pack + compress each group
-        │        (zero group when all-zero and no exceptions)
+        │        pack (RVZ) + compress each group
+        │        (zero group when all-zero and no exceptions;
+        │         WIA always stores the codec output)
         │              │
         ▼              ▼
-tables (partition = plain, raw + group = compressed)
+tables (partition = plain, raw + group = compressed;
+        RVZ 12-byte / WIA 8-byte group entries)
 layout iteration until the group-table size converges
         │
         ▼
@@ -104,6 +112,24 @@ Key points:
 - The group table's compressed size depends on the offsets inside it, so the writer
   iterates the layout until the table size converges (typically 2 iterations), then emits
   the file with all offsets aligned to 4 bytes.
+- `GczWriter` is independent of this pipeline (Dolphin: `ConvertToGCZ`): the image is read
+  in power-of-two blocks, each block is deflated (stored raw when deflate does not fit or
+  saves fewer than 10 bytes), the per-block Adler-32 covers the stored bytes, and the
+  header/block tables are written last through a backward seek.
+- `CisoWriter`, `WbfsWriter` and `TgcWriter` are independent too: CISO writes only non-zero
+  blocks and fills the presence map with a backward seek; WBFS maps each disc cluster to a
+  volume cluster and points every all-zero cluster at one shared zero cluster; TGC copies
+  the GameCube ISO verbatim after a header carrying the relocated DOL/FST offsets.
+
+## Verification
+
+`DiscVerifier.Verify` (Dolphin: `VolumeVerifier`) parses each partition header, validates
+the TMD structure and the H3 table against the TMD content hash, then walks every data
+sector: it decrypts the hash area (zero IV) and data (IV = ciphertext at 0x3D0) with the
+plaintext partition key (`WiiVolume.GetPartitions`, which prefers the container's key and
+otherwise common-key decrypts the ticket's title key), recomputes h0 from the 31 data
+blocks, compares the embedded h1/h2 slots and the h3 entry, and reports every mismatch with
+a severity. GameCube discs have no hash trees and are reported valid.
 
 ## Design decisions
 
@@ -111,13 +137,15 @@ Key points:
 |---|---|
 | Dolphin C++ is the layout truth | `References/dolphin-master/` — the RVZ/WIA formats were invented there; the Go reader and `docs/WiaAndRvz.md` are cross-checks |
 | Canonical ISO view for all formats | one consumer (CLI, writer) works for every container |
-| GCZ uses BCL `ZLibStream` | no extra dependency; GCZ is deflate |
+| GCZ uses BCL `ZLibStream` (read) and SharpZipLib `Deflater` (write) | GCZ is deflate; SharpZipLib is already a dependency for bzip2, and `Deflater` can be reset per block like Dolphin's `deflateReset` |
+| Parallel decode serializes only file reads | RVZ/WIA chunks and partition regions are independent; workers read stored bytes under a lock (short I/O) and decompress from memory in parallel, then write in disc order — byte-identical output, near-linear speedup for LZMA/LZMA2 |
+| FST offsets are read from the decrypted view | Dolphin's `GetFSTOffset` is a partition-relative (decrypted) read; `PartitionReader` provides that view for the parser, the writer's split point and `extract` |
 | LZMA decoder is vendored 7-Zip | compact, self-contained, no external native code |
 | LZMA-SDK for encoding | pure-managed public-domain encoder (runtime dependency, version 22.1.1) |
 | Writer stores partitions decrypted + exceptions | the defining RVZ space optimization; identical to Dolphin |
 | Junk packing is best-effort | `GetSeed` fails cleanly on non-PRNG data and the writer falls back to literal bytes — output stays valid |
 | Chunk sizes per Dolphin | powers of two from 32 KiB to 2 MiB, or multiples of 2 MiB above that |
-| PURGE rejected for RVZ output | PURGE is a WIA-only method; RVZ readers reject it |
+| PURGE only in WIA output | PURGE is a WIA-only method (`WiaWriter`); RVZ output rejects it and RVZ readers reject PURGE containers |
 
 ## Format-version handling
 

@@ -1,7 +1,7 @@
 # Legacy formats
 
 All legacy formats are decoded to the canonical ISO view through `IBlobReader`. Detection
-is by magic bytes (see [CLI reference](../usage-cli.md#input-auto-detection)). Layout
+is by magic bytes (see [CLI reference](../usage-cli#input-auto-detection)). Layout
 details below follow Dolphin's `DiscIO` sources.
 
 ## GCZ
