@@ -44,7 +44,7 @@ implementations in
 
 | Page | What it covers |
 |---|---|
-| [What's new](whats-new) | Release highlights (1.3.1, 1.3.0, 1.2.0, 1.1.1, 1.1.0, 1.0.0) |
+| [What's new](whats-new) | Release highlights (1.4.0, 1.3.1, 1.3.0, 1.2.0, 1.1.1, 1.1.0, 1.0.0) |
 | [Getting started](getting-started) | Prerequisites, build, test, first commands |
 | [Packaging & distribution](packaging) | Library + CLI NuGet packages, WinGet, build, publish, versioning |
 | [CLI reference](usage-cli) | `convert`, `header`, `verify`, `extract` (+ legacy `info`/`decode`) — options and examples |
@@ -58,7 +58,7 @@ implementations in
 | [Contributing](contributing) | Development setup, conventions, tests and pull requests |
 | [Security](security) | Vulnerability reporting, supported versions and repository protections |
 | [API reference](https://purelogiccode.github.io/RVZSharp/api/) | Generated DocFX reference for the public library API |
-| [Release notes](release-notes-1.3.1) | 1.3.1, [1.3.0](release-notes-1.3.0), [1.2.0](release-notes-1.2.0), [1.1.1](release-notes-1.1.1), [1.1.0](release-notes-1.1.0) and [1.0.0](release-notes-1.0.0) announcement content (GitHub release posts) |
+| [Release notes](release-notes-1.4.0) | 1.4.0, [1.3.1](release-notes-1.3.1), [1.3.0](release-notes-1.3.0), [1.2.0](release-notes-1.2.0), [1.1.1](release-notes-1.1.1), [1.1.0](release-notes-1.1.0) and [1.0.0](release-notes-1.0.0) announcement content (GitHub release posts) |
 | [Roadmap & status](roadmap) | Milestones, limitations, open questions |
 | [FAQ](faq) | Common questions |
 
